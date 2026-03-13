@@ -1,0 +1,298 @@
+Environment, Dataset, Models, and Execution Guide
+1. Project Overview
+
+This project performs Exploratory Data Analysis (EDA) for a Swiss legal retrieval system used in a Retrieval-Augmented Generation (RAG) pipeline. The goal is to understand the dataset structure, citation patterns, corpus characteristics, and cross-lingual challenges before implementing a retrieval model.
+
+Swiss law is highly precise, meaning that even small textual differences between queries and statutes can significantly impact retrieval performance. Therefore, before building retrieval models, the analysis focuses on understanding:
+
+Query structure
+
+Citation distribution
+
+Corpus characteristics
+
+Token limits of embedding and reranking models
+
+Cross-lingual retrieval issues
+
+The dataset includes legal queries and two large corpora: statutes and court decisions.
+
+2. Dataset Description
+
+The dataset consists of queries and legal documents from Swiss law.
+
+Dataset	Rows	Description
+Train	1,139	Legal queries with gold citations
+Validation	10	Evaluation queries
+Test	40	Final evaluation queries
+Laws corpus	175,933	Swiss legal statutes
+Court corpus	2,476,315	Court decision sections
+
+Important observations:
+
+The number of queries is small (~1k).
+
+The corpus is extremely large (~2.6 million documents).
+
+The system must retrieve correct legal citations from a very large document collection.
+
+3. Software Environment
+
+To ensure reproducibility, the project uses a controlled Python environment.
+
+Python Version
+Python 3.10
+Required Libraries
+
+Core libraries used in the notebook:
+
+Library	Purpose
+pandas	dataset processing
+numpy	numerical operations
+matplotlib	visualization
+seaborn	statistical plots
+transformers	tokenizer and model loading
+torch	deep learning framework
+tqdm	progress bars
+
+Install using pip:
+
+pip install pandas numpy matplotlib seaborn tqdm torch transformers sentencepiece accelerate
+
+Alternatively using Conda:
+
+conda create -n legal_rag python=3.10
+conda activate legal_rag
+pip install -r requirements.txt
+4. Machine Learning Models Used
+
+The project uses models from the BAAI BGE series, designed for multilingual retrieval.
+
+Embedding Model
+
+Model:
+
+BAAI/bge-m3
+
+Purpose:
+
+Convert queries and documents into vector embeddings for dense retrieval.
+
+Important parameters:
+
+Parameter	Value
+Max tokens	8192
+Embedding dimension	1024
+Language support	multilingual
+Reranking Model
+
+Model:
+
+BAAI/bge-reranker-v2-m3
+
+Purpose:
+
+A cross-encoder model that reranks candidate documents by evaluating query–document pairs.
+
+Key parameters:
+
+Parameter	Value
+Architecture	Cross encoder
+Max input tokens	512
+Output	relevance score
+5. Key Parameters Used in the Code
+
+The notebook defines several parameters controlling preprocessing and model limits.
+
+CHAR_CUTOFF = 2000
+EMBEDDER_LIMIT = 8192
+RERANKER_LIMIT = 512
+
+Explanation:
+
+Parameter	Purpose
+CHAR_CUTOFF	Maximum characters allowed before truncation
+EMBEDDER_LIMIT	Maximum tokens accepted by embedding model
+RERANKER_LIMIT	Maximum tokens accepted by reranker
+6. Exploratory Data Analysis Pipeline
+
+The EDA follows several steps.
+
+Step 1: Dataset Inspection
+
+The first step loads the datasets and inspects the number of rows and columns.
+
+train_df = pd.read_csv("train.csv")
+val_df = pd.read_csv("val.csv")
+test_df = pd.read_csv("test.csv")
+
+The analysis confirms the dataset imbalance:
+
+~1k queries
+
+~2.6M documents
+
+This creates a large search space for retrieval.
+
+7. Query Structure Analysis
+
+Queries vary significantly in complexity.
+
+Two types of queries appear:
+
+Simple queries
+
+Focused legal questions with a single statute citation.
+
+Example:
+
+Art. 241 Abs. 3 ZGB
+Complex queries (Sachverhalt)
+
+Long legal scenarios requiring many statutes.
+
+Example:
+
+38 citations in one query
+
+This variability strongly affects retrieval design.
+
+8. Citation Distribution Analysis
+
+Citation counts were computed using:
+
+train_df['n_citations'] = train_df['gold_citations'].str.split(';').str.len()
+
+Results:
+
+Dataset	Median	Max
+Train	2	44
+Validation	22	47
+
+Key insight:
+
+A fixed retrieval size such as top-10 results cannot capture all citations.
+
+For complex queries requiring 22 citations, retrieving only 10 documents leads to low recall.
+
+9. Corpus Structure Analysis
+
+The two corpora differ significantly.
+
+Laws corpus
+
+Characteristics:
+
+Short legal articles
+
+Median length ~181 characters
+
+Court corpus
+
+Characteristics:
+
+Decision sections rather than full rulings
+
+Median length ~486 characters
+
+2.4M rows
+
+Some court rows contain very short procedural text such as:
+
+Le recours est rejeté
+10. Token Length Analysis
+
+To understand how models process documents, token counts were computed using the BGE tokenizer.
+
+tokenizer = AutoTokenizer.from_pretrained('BAAI/bge-m3')
+
+Results:
+
+Corpus	>512 tokens	>8192 tokens
+Laws	0.3%	0%
+Court	11.7%	0%
+
+Key insight:
+
+The reranker limit of 512 tokens truncates many court documents.
+
+This may cause loss of relevant legal context.
+
+11. Missing Citation Analysis
+
+The notebook checks whether gold citations actually exist in the corpus.
+
+Results:
+
+Dataset	Missing citations
+Train	28.8%
+Validation	0%
+
+Explanation:
+
+Training data references legal codes not included in the corpus.
+
+However, validation and test sets were curated so that all answers exist in the corpus.
+
+12. Cross-Lingual Retrieval Problem
+
+A critical challenge appears during reranking.
+
+Training queries are in German, but evaluation queries are in English, while the corpus remains German.
+
+This creates a cross-lingual mismatch.
+
+Example experiment:
+
+Query Language	Document Language	Score
+English	German	0.032
+German	German	0.843
+
+The reranker fails to detect relevance when query and document languages differ.
+
+This occurs because cross-encoders compare raw tokens, and words like:
+
+detention
+Untersuchungshaft
+
+have completely different token IDs.
+
+13. Proposed Solution
+
+To mitigate this issue:
+
+Translate queries to German before reranking.
+
+Reason:
+
+Dense retrieval (bi-encoder) handles multilingual queries well.
+
+Rerankers require token overlap to detect semantic similarity.
+
+14. Key Insights from the Analysis
+
+The EDA identifies three major challenges:
+
+1. Large Retrieval Space
+1k queries vs 2.6M documents
+2. Highly Variable Citation Requirements
+1 to 44 citations per query
+3. Cross-Lingual Reranker Failure
+
+English queries cannot effectively match German documents.
+
+15. Conclusion
+
+This exploratory analysis provides critical insights for designing a Swiss legal retrieval system.
+
+Key findings include:
+
+Large corpus size requires efficient candidate retrieval.
+
+Fixed top-k retrieval strategies are insufficient due to citation variability.
+
+Cross-lingual mismatches significantly degrade reranker performance.
+
+Query translation before reranking is a promising solution.
+
+These insights guide the development of improved retrieval architectures for legal question answering systems.
